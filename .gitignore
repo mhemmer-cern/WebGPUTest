@@ -3,3 +3,5 @@ build/
 *.code-workspace
 compile_commands.json
 .vscode
+
+triceratops.glb

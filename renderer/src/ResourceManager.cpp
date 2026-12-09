@@ -131,7 +131,8 @@ bool ResourceManager::loadGeometryFromGltf(
       vertexData.resize(base + positionAccessor.count,
                         VertexAttributes{glm::vec3(0.0f),
                                          glm::vec3(0.0f, 0.0f, 1.0f),
-                                         baseColor});
+                                         baseColor,
+                                         glm::vec2{0.0f, 0.0f}});
 
       fastgltf::iterateAccessorWithIndex<glm::vec3>(
           asset.get(), positionAccessor,
@@ -145,6 +146,15 @@ bool ResourceManager::loadGeometryFromGltf(
             asset.get(), asset->accessors[it->accessorIndex],
             [&](glm::vec3 normal, std::size_t i) -> void {
               vertexData[base + i].normal = normal;
+            });
+      }
+
+      if (auto it = primitive.findAttribute("TEXCOORD_0");
+          it != primitive.attributes.end()) {
+        fastgltf::iterateAccessorWithIndex<glm::vec2>(
+            asset.get(), asset->accessors[it->accessorIndex],
+            [&](glm::vec2 uv, std::size_t i) -> void {
+              vertexData[base + i].uv = uv;
             });
       }
 

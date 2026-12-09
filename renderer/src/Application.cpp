@@ -83,10 +83,11 @@ bool Application::Initialize() {
   deviceDesc.requiredFeatures = features.data();
   // Make sure 'features' lives until the call to wgpuAdapterRequestDevice!
   Limits requiredLimits{};
-  requiredLimits.maxVertexAttributes = 3;
+  requiredLimits.maxVertexAttributes = 4;
   requiredLimits.maxUniformBufferBindingSize = 16 * sizeof(VertexAttributes);
   requiredLimits.maxVertexBufferArrayStride = sizeof(VertexAttributes);
-  requiredLimits.maxInterStageShaderVariables = 6;
+  requiredLimits.maxInterStageShaderVariables = 8;
+  requiredLimits.maxSampledTexturesPerShaderStage = 1;
   deviceDesc.requiredLimits = &requiredLimits;
   // Make sure that the 'requiredLimits' variable lives until the call to
   // wgpuAdapterRequestDevice!
@@ -200,7 +201,7 @@ bool Application::InitializeBuffers() {
 
   std::vector<VertexAttributes> vertexData;
   std::vector<uint32_t> indexData;
-  if (!ResourceManager::loadGeometryFromGltf(RESOURCE_DIR "/models/mammoth.glb", vertexData, indexData)) {
+  if (!ResourceManager::loadGeometryFromGltf(RESOURCE_DIR "/models/cube.glb", vertexData, indexData)) {
       return false;
   }
 
@@ -219,6 +220,57 @@ bool Application::InitializeBuffers() {
   mIndexBuffer = mDevice.CreateBuffer(&indexBufferDesc);
   mQueue.WriteBuffer(mIndexBuffer, 0, indexData.data(), indexBufferDesc.size);
 
+  // Texture
+  TextureDescriptor textureDesc{};
+  textureDesc.dimension = TextureDimension::e2D;
+  textureDesc.size = { .width=256, .height=256, .depthOrArrayLayers=1 };
+  //                                             ^ ignored because it is a 2D texture
+  textureDesc.mipLevelCount = 1; // mip map stuff
+  textureDesc.sampleCount = 1; // MSAA
+  textureDesc.format = TextureFormat::RGBA8Unorm;
+  textureDesc.usage = TextureUsage::TextureBinding | TextureUsage::CopyDst;
+  textureDesc.viewFormatCount = 0;
+  textureDesc.viewFormats = nullptr;
+  mTexture = mDevice.CreateTexture(&textureDesc);
+
+  // Create image data
+  std::vector<uint8_t> pixels(4 * textureDesc.size.width * textureDesc.size.height);
+  for (uint32_t i = 0; i < textureDesc.size.width; ++i) {
+      for (uint32_t j = 0; j < textureDesc.size.height; ++j) {
+          uint8_t *p = &pixels[4 * (j * textureDesc.size.width + i)];
+          p[0] = (i / 16) % 2 == (j / 16) % 2 ? 255 : 0; // r
+          p[1] = ((i - j) / 16) % 2 == 0 ? 255 : 0; // g
+          p[2] = ((i + j) / 16) % 2 == 0 ? 255 : 0; // b
+          p[3] = 255; // a
+      }
+  }
+
+  TextureViewDescriptor textureViewDesc;
+  textureViewDesc.aspect = TextureAspect::All;
+  textureViewDesc.baseArrayLayer = 0;
+  textureViewDesc.arrayLayerCount = 1;
+  textureViewDesc.baseMipLevel = 0;
+  textureViewDesc.mipLevelCount = 1;
+  textureViewDesc.dimension = TextureViewDimension::e2D;
+  textureViewDesc.format = textureDesc.format;
+  mTextureView = mTexture.CreateView(&textureViewDesc);
+
+
+  // Arguments telling which part of the texture we upload to
+  // (together with the last argument of writeTexture)
+  TexelCopyTextureInfo destination{};
+  destination.texture = mTexture;
+  destination.mipLevel = 0;
+  destination.origin = { 0, 0, 0 }; // equivalent of the offset argument of Queue::writeBuffer
+  destination.aspect = TextureAspect::All; // only relevant for depth/Stencil textures
+
+  // Arguments telling how the C++ side pixel memory is laid out
+  TexelCopyBufferLayout source{};
+  source.offset = 0;
+  source.bytesPerRow = 4 * textureDesc.size.width;
+  source.rowsPerImage = textureDesc.size.height;
+
+  mQueue.WriteTexture(&destination, pixels.data(), pixels.size(), &source, &textureDesc.size);
 
   Limits deviceLimits{};
   mDevice.GetLimits(&deviceLimits);
@@ -250,16 +302,20 @@ bool Application::InitializeBuffers() {
   mat4x4 R1 = rotate(mat4x4(1.0), -angle1, vec3(0.0, 1.0, 0.0));
   mUniforms.modelMatrix = R1 * mT1 * mS;
 
-  vec3 camera(0.0f, 0.7f, 1.9f);   // where the camera is
-  vec3 target(0.0f);            // what it looks at
+  mUniforms.modelMatrix = mat4x4(1.0);
+
+  vec3 camera(-2, 2, 3);   // where the camera is
+  vec3 target(0.0f, 0.0f, 0.0f);            // what it looks at
   vec3 up(0.0f, 1.0f, 0.0f);    // world up (Y-up)
   mUniforms.viewMatrix = glm::lookAt(camera, target, up);
+  // mUniforms.viewMatrix = glm::scale(mat4x4(1.0), vec3(1.0f));
 
   float near = 0.01f;
   float far = 100.0f;
   float ratio = 640.0f / 480.0f;
-  float fov = glm::radians(30.0f);
+  float fov = glm::radians(45.0f);
   mUniforms.projectionMatrix = glm::perspective(fov, ratio, near, far);
+  // mUniforms.projectionMatrix = glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 10.0f);
 
   mUniforms.time = 1.0f;
   mUniforms.color = {0.0f, 1.0f, 0.4f, 0.7f};
@@ -277,23 +333,20 @@ bool Application::InitializeBuffers() {
 void Application::InitializeBindGroups() {
 
   // Create a binding
-  BindGroupEntry binding{};
-  // The index of the binding (the entries in bindGroupDesc can be in any order)
-  binding.binding = 0;
-  // The buffer it is actually bound to
-  binding.buffer = mUniformBuffer;
-  // We can specify an offset within the buffer, so that a single buffer can
-  // hold multiple uniform blocks.
-  binding.offset = 0;
-  // And we specify again the size of the buffer.
-  binding.size = sizeof(MyUniforms);
+  std::vector<BindGroupEntry> bindings(2);
 
-  // A bind group contains one or multiple bindings
-  BindGroupDescriptor bindGroupDesc{};
+  bindings[0].binding = 0;
+  bindings[0].buffer = mUniformBuffer;
+  bindings[0].offset = 0;
+  bindings[0].size = sizeof(MyUniforms);
+
+  bindings[1].binding = 1;
+  bindings[1].textureView = mTextureView;
+
+  BindGroupDescriptor bindGroupDesc;
   bindGroupDesc.layout = mBindGroupLayout;
-  // There must be as many bindings as declared in the layout!
-  bindGroupDesc.entryCount = 1;
-  bindGroupDesc.entries = &binding;
+  bindGroupDesc.entryCount = (uint32_t)bindings.size();
+  bindGroupDesc.entries = bindings.data();
   mBindGroup = mDevice.CreateBindGroup(&bindGroupDesc);
 }
 
@@ -309,23 +362,31 @@ bool Application::InitializePipeline() {
     return false;
   }
 
-  // Define binding layout
-  BindGroupLayoutEntry bindingLayout{};
+  // Create binding layouts
 
-  // The binding index as used in the @binding attribute in the shader
+  // Since we now have 2 bindings, we use a vector to store them
+  std::vector<BindGroupLayoutEntry> bindingLayoutEntries(2);
+
+  // The uniform buffer binding that we already had
+  BindGroupLayoutEntry& bindingLayout = bindingLayoutEntries[0];
   bindingLayout.binding = 0;
-
-  // The stage that needs to access this resource
   bindingLayout.visibility = ShaderStage::Vertex | ShaderStage::Fragment;
-
   bindingLayout.buffer.type = BufferBindingType::Uniform;
   bindingLayout.buffer.minBindingSize = sizeof(MyUniforms);
   bindingLayout.buffer.hasDynamicOffset = true;
 
+  // The texture binding
+  BindGroupLayoutEntry& textureBindingLayout = bindingLayoutEntries[1];
+  // Setup texture binding
+  textureBindingLayout.binding = 1;
+  textureBindingLayout.visibility = ShaderStage::Fragment;
+  textureBindingLayout.texture.sampleType = TextureSampleType::Float;
+  textureBindingLayout.texture.viewDimension = TextureViewDimension::e2D;
+
   // Create a bind group layout
   BindGroupLayoutDescriptor bindGroupLayoutDesc{};
-  bindGroupLayoutDesc.entryCount = 1;
-  bindGroupLayoutDesc.entries = &bindingLayout;
+  bindGroupLayoutDesc.entryCount = (uint32_t)bindingLayoutEntries.size();
+  bindGroupLayoutDesc.entries = bindingLayoutEntries.data();
   mBindGroupLayout = mDevice.CreateBindGroupLayout(&bindGroupLayoutDesc);
 
   RenderPipelineDescriptor pipelineDesc{};
@@ -334,7 +395,7 @@ bool Application::InitializePipeline() {
   // Vertex fetch
   VertexBufferLayout vertexBufferLayout{};
 
-  std::vector<VertexAttribute> vertexAttribs{3};
+  std::vector<VertexAttribute> vertexAttribs{4};
 
   // vertex
   vertexAttribs[0].shaderLocation = 0; // @location(0)
@@ -350,6 +411,11 @@ bool Application::InitializePipeline() {
   vertexAttribs[2].shaderLocation = 2; // @location(2)
   vertexAttribs[2].format = VertexFormat::Float32x3;
   vertexAttribs[2].offset = offsetof(VertexAttributes, color);
+
+  // UV attribute
+  vertexAttribs[3].shaderLocation = 3;
+  vertexAttribs[3].format = VertexFormat::Float32x2;
+  vertexAttribs[3].offset = offsetof(VertexAttributes, uv);
 
   vertexBufferLayout.attributeCount =
       static_cast<uint32_t>(vertexAttribs.size());
@@ -443,6 +509,11 @@ void Application::Terminate() {
   mBindGroup = nullptr;
   mDepthTextureView = nullptr;
 
+  mTextureView = nullptr;
+
+  mTexture.Destroy();
+  mTexture = nullptr;
+
   glfwDestroyWindow(mWindow);
   glfwTerminate();
 }
@@ -480,6 +551,7 @@ void Application::MainLoop() {
   mat4x4 R1 = rotate(mat4x4(1.0), -mUniforms.time, vec3(0.0, 1.0, 0.0));
 
   mUniforms.modelMatrix = R1 * mT1 * mS;
+  mUniforms.modelMatrix = mat4x4(1.0);
   mQueue.WriteBuffer(mUniformBuffer, offsetof(MyUniforms, modelMatrix),
                      &mUniforms.modelMatrix, sizeof(MyUniforms::modelMatrix));
 

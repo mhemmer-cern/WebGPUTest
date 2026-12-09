@@ -91,6 +91,8 @@ private:
   uint32_t mUniformStride{};
   wgpu::TextureFormat mDepthTextureFormat = wgpu::TextureFormat::Depth24Plus;
   wgpu::TextureView mDepthTextureView = nullptr;
+  wgpu::Texture mTexture = nullptr;
+  wgpu::TextureView mTextureView = nullptr;
 
   MyUniforms mUniforms{};
   glm::mat4x4 mS{1.0f};  // scale of the model
