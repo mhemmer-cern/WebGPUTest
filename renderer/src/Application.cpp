@@ -70,7 +70,7 @@ bool Application::Initialize() {
   Adapter adapter = requestAdapterSync(mInstance, adapterOpts);
 
   std::cout << "Got adapter: " << adapter.Get() << std::endl;
-  inspectAdapter(adapter);
+  // inspectAdapter(adapter);
 
   std::cout << "Requesting device..." << std::endl;
 
@@ -110,7 +110,7 @@ bool Application::Initialize() {
     return false;
   }
   std::cout << "Got device: " << mDevice.Get() << std::endl;
-  inspectDevice(mDevice);
+  // inspectDevice(mDevice);
 
   mQueue = mDevice.GetQueue();
 
